@@ -976,6 +976,50 @@ class AlignmentRunnerTests(unittest.TestCase):
             [token.text for token in suffix.tokens], ["会話", "です", "。"]
         )
 
+    def test_funasr_timestamp_fallback_preserves_point_punctuation(self):
+        task = AlignmentTask(segment(), "punctuation.wav", "今日、会話。", 0)
+        row = alignment_from_funasr_timestamps(
+            task,
+            [
+                {"token": "今日", "start_time": 0.1, "end_time": 0.3},
+                {"token": "、", "start_time": 0.3, "end_time": 0.3},
+                {"token": "会話", "start_time": 0.5, "end_time": 0.7},
+                {"token": "。", "start_time": 0.7, "end_time": 0.8},
+            ],
+        )
+
+        self.assertEqual("".join(token.text for token in row.tokens), task.transcript)
+        self.assertEqual(
+            [(token.start_ms, token.end_ms) for token in row.tokens],
+            [(100, 300), (300, 301), (500, 700), (700, 800)],
+        )
+        self.assertTrue(row.cues)
+
+    def test_funasr_point_punctuation_does_not_repair_overlapping_words(self):
+        task = AlignmentTask(segment(), "fallback.wav", "今日、会話", 0)
+        with self.assertRaisesRegex(ValueError, "FunASR timestamp fallback"):
+            alignment_from_funasr_timestamps(
+                task,
+                [
+                    {"token": "今日", "start_time": 0.1, "end_time": 0.3},
+                    {"token": "、", "start_time": 0.3, "end_time": 0.3},
+                    {"token": "会話", "start_time": 0.2, "end_time": 0.5},
+                ],
+            )
+
+    def test_funasr_point_punctuation_does_not_repair_out_of_bounds_words(self):
+        task = AlignmentTask(
+            segment(owner_end_ms=1000, decode_end_ms=1000), "fallback.wav", "会話。", 0
+        )
+        with self.assertRaisesRegex(ValueError, "FunASR timestamp fallback"):
+            alignment_from_funasr_timestamps(
+                task,
+                [
+                    {"token": "会話", "start_time": 0.1, "end_time": 1.2},
+                    {"token": "。", "start_time": 1.0, "end_time": 1.0},
+                ],
+            )
+
     def test_funasr_timestamp_fallback_clamps_small_quantized_tail(self):
         task = AlignmentTask(
             segment(owner_end_ms=1190, decode_end_ms=1190),
@@ -1026,6 +1070,13 @@ class AlignmentRunnerTests(unittest.TestCase):
             (
                 "large_overrun",
                 [{"token": "会話", "start_time": 0.9, "end_time": 1.2}],
+            ),
+            (
+                "point_lexical_token",
+                [
+                    {"token": "会", "start_time": 0.2, "end_time": 0.2},
+                    {"token": "話", "start_time": 0.3, "end_time": 0.5},
+                ],
             ),
         )
 

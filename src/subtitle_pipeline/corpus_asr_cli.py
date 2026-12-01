@@ -14,7 +14,7 @@ from typing import Any
 
 import soundfile as sf
 
-from .asr_runner import create_model, generate_with_retries
+from .asr_runner import asr_trace_path, create_model, generate_with_retries
 from .domain import VideoRecord
 from .runtime_cli import (
     RuntimeCliError,
@@ -26,7 +26,7 @@ from .runtime_cli import (
     _verify_audio,
 )
 from .segments import SpeechSegment, materialize_wav_batch, normalize_vad
-from .settings import resolve_device
+from .settings import load_settings, resolve_device
 from .smoke_cli import _append_trace, _atomic_json, _read_trace
 from .vad_runner import normalize_vad_payload
 
@@ -238,7 +238,12 @@ def _generate_pending(
     run_id: str,
     record: VideoRecord,
 ) -> list[dict[str, Any]]:
-    trace_path = output_dir / "asr-trace.jsonl"
+    remote_revision = (
+        config.asr_model.revision
+        if config.stage_settings.asr.engine == "remote"
+        else None
+    )
+    trace_path = asr_trace_path(output_dir, remote_revision)
     completed = _read_trace(trace_path)
     pending = [
         segment
@@ -431,7 +436,8 @@ def run_corpus(
     wait_for_audio_seconds: float,
     poll_seconds: float,
 ) -> dict[str, object]:
-    config = _runtime_config()
+    settings = load_settings()
+    config = _runtime_config(settings)
     snapshot = _read_manifest(config)
     selected = _select_records(
         snapshot.records,
@@ -440,12 +446,15 @@ def run_corpus(
     )
     run_id = uuid.uuid4().hex
     model_path = vad_model if vad_model.is_absolute() else config.work_root / vad_model
+    asr_settings = config.stage_settings.asr
+    remote = settings.remote_asr if asr_settings.engine == "remote" else None
     model_pool = ModelPool(
         lambda: _create_vad_model(model_path, config.stage_settings.vad.device),
         lambda: create_model(
             model_path=config.asr_model.local_path,
-            device=config.stage_settings.asr.device,
-            engine=config.stage_settings.asr.engine,
+            device=asr_settings.device,
+            engine=asr_settings.engine,
+            remote_asr=remote,
         ),
     )
     counts = {
@@ -474,6 +483,8 @@ def run_corpus(
             "selected": len(selected),
             "processable": len(pending),
             "batch_size": batch_size,
+            "asr_engine": config.stage_settings.asr.engine,
+            "asr_revision": config.asr_model.revision,
             "snapshot_digest": snapshot.snapshot_digest,
             "wait_for_audio_seconds": wait_for_audio_seconds,
         },

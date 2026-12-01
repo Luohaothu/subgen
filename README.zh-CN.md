@@ -68,7 +68,7 @@ api_key_env = "OPENAI_API_KEY"
 | `SUBGEN_MODEL_ROOT` | 模型权重目录 |
 | `SUBGEN_ASR_MODEL` | ASR 模型目录 |
 | `SUBGEN_DEVICE` | `auto`、`cpu`、`cuda` 或 `mps` |
-| `SUBGEN_ASR_ENGINE` | `auto`、`vllm` 或 `funasr` |
+| `SUBGEN_ASR_ENGINE` | `auto`、`vllm`、`funasr` 或 `remote` |
 | `SUBGEN_TRANSLATION_ENDPOINT` | OpenAI 兼容服务地址 |
 | `SUBGEN_TRANSLATION_MODEL` | 主翻译模型 ID |
 | `SUBGEN_TRANSLATION_REVISION` | 主翻译模型版本 |
@@ -107,6 +107,10 @@ subgen
 | --- | --- |
 | `subgen` | 运行完整语料流水线 |
 | `subgen serve` | 启动 vLLM 或 MLX 翻译服务，或打印指引 |
+| `subgen serve-asr` | 提供 FunASR 转写与 token 时间戳 HTTP 接口 |
+
+在 Linux CUDA 服务器上运行 `subgen serve-asr` 后，可在流水线主机配置
+`asr_engine = "remote"` 和 `[asr]`。安装与切换步骤见 [远程 FunASR 部署](deploy/README.md#run-remote-funasr-on-a-linux-cuda-server)。
 
 ## 运行矩阵
 

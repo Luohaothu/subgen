@@ -9,10 +9,13 @@ host supplies a ``subgen.toml`` or the matching ``SUBGEN_*`` variables.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULT_SOURCE_ROOT = Path("/home/leo/nas/Other/abc")
 DEFAULT_WORK_ROOT = Path("/home/leo/.local/share/abc-subtitles-recovery-6")
@@ -23,11 +26,14 @@ CONFIG_ENV = "SUBGEN_CONFIG"
 CONFIG_NAME = "subgen.toml"
 
 DEVICES = frozenset({"auto", "cpu", "cuda", "mps"})
-ASR_ENGINES = frozenset({"auto", "vllm", "funasr"})
+ASR_ENGINES = frozenset({"auto", "vllm", "funasr", "remote"})
+DEFAULT_ASR_API_KEY_ENV = "SUBGEN_ASR_API_KEY"
+DEFAULT_ASR_TIMEOUT_SECONDS = 120
 
 _SECTIONS = {
     "paths": {"source_root", "work_root", "model_root", "asr_model"},
     "runtime": {"device", "asr_engine"},
+    "asr": {"endpoint", "revision", "api_key_env", "timeout_seconds"},
     "translation": {
         "endpoint",
         "model",
@@ -76,6 +82,49 @@ class TranslationProvider:
 
 
 @dataclass(frozen=True)
+class RemoteAsrSettings:
+    endpoint: str
+    revision: str
+    api_key_env: str = DEFAULT_ASR_API_KEY_ENV
+    timeout_seconds: int = DEFAULT_ASR_TIMEOUT_SECONDS
+
+    def __post_init__(self) -> None:
+        try:
+            url = urlsplit(self.endpoint)
+            valid_url = (
+                url.scheme in {"http", "https"}
+                and url.hostname
+                and (url.port is None or 1 <= url.port <= 65535)
+                and url.username is None
+                and url.password is None
+                and not url.query
+                and not url.fragment
+                and not any(character.isspace() for character in self.endpoint)
+            )
+        except ValueError:
+            valid_url = False
+        if not valid_url:
+            raise SettingsError(
+                "ASR endpoint must be an HTTP(S) URL without credentials, query, or fragment"
+            )
+        if url.scheme == "http" and url.hostname != "localhost":
+            try:
+                loopback = ip_address(url.hostname).is_loopback
+            except ValueError:
+                loopback = False
+            if not loopback:
+                raise SettingsError("ASR endpoints outside loopback require HTTPS")
+        if not re.fullmatch(r"[0-9a-f]{40}", self.revision):
+            raise SettingsError(
+                "ASR revision must be a 40-character lowercase hex string"
+            )
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.api_key_env):
+            raise SettingsError("ASR api_key_env must be an environment variable name")
+        if type(self.timeout_seconds) is not int or self.timeout_seconds <= 0:
+            raise SettingsError("ASR timeout_seconds must be a positive integer")
+
+
+@dataclass(frozen=True)
 class RuntimeSettings:
     source_root: Path
     work_root: Path
@@ -84,6 +133,7 @@ class RuntimeSettings:
     device: str = DEFAULT_DEVICE
     asr_engine: str = DEFAULT_ASR_ENGINE
     translation: TranslationProvider | None = None
+    remote_asr: RemoteAsrSettings | None = None
 
     def __post_init__(self) -> None:
         for value, field in (
@@ -108,6 +158,10 @@ class RuntimeSettings:
             and type(self.translation) is not TranslationProvider
         ):
             raise SettingsError("translation must be a TranslationProvider or None")
+        if self.asr_engine == "remote" and self.remote_asr is None:
+            raise SettingsError(
+                "remote ASR requires an endpoint and checkpoint revision"
+            )
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -182,9 +236,11 @@ def load_settings(
     document = _read_toml(path) if path is not None else {}
     paths = document.get("paths", {})
     runtime = document.get("runtime", {})
+    asr = document.get("asr", {})
     translation = document.get("translation", {})
     assert isinstance(paths, dict)
     assert isinstance(runtime, dict)
+    assert isinstance(asr, dict)
     assert isinstance(translation, dict)
 
     source_root = Path(
@@ -213,6 +269,31 @@ def load_settings(
     asr_engine = _text(
         values, runtime, "asr_engine", "SUBGEN_ASR_ENGINE", DEFAULT_ASR_ENGINE
     )
+
+    remote_asr = None
+    asr_endpoint = _optional_text(values, asr, "endpoint", "SUBGEN_ASR_ENDPOINT")
+    asr_revision = _optional_text(values, asr, "revision", "SUBGEN_ASR_REVISION")
+    if asr_endpoint or asr_revision:
+        timeout = asr.get("timeout_seconds", DEFAULT_ASR_TIMEOUT_SECONDS)
+        if "SUBGEN_ASR_TIMEOUT_SECONDS" in values:
+            try:
+                timeout = int(values["SUBGEN_ASR_TIMEOUT_SECONDS"])
+            except ValueError as exc:
+                raise SettingsError(
+                    "SUBGEN_ASR_TIMEOUT_SECONDS must be an integer"
+                ) from exc
+        remote_asr = RemoteAsrSettings(
+            asr_endpoint,
+            asr_revision,
+            _text(
+                values,
+                asr,
+                "api_key_env",
+                "SUBGEN_ASR_API_KEY_ENV",
+                DEFAULT_ASR_API_KEY_ENV,
+            ),
+            timeout,
+        )
 
     endpoint = _optional_text(
         values, translation, "endpoint", "SUBGEN_TRANSLATION_ENDPOINT"
@@ -255,6 +336,7 @@ def load_settings(
         device=device,
         asr_engine=asr_engine,
         translation=provider,
+        remote_asr=remote_asr,
     )
 
 

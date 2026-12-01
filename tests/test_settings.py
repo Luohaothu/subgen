@@ -7,6 +7,7 @@ from pathlib import Path
 from subtitle_pipeline.settings import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_DEVICE,
+    RemoteAsrSettings,
     SettingsError,
     TranslationProvider,
     load_settings,
@@ -15,6 +16,24 @@ from subtitle_pipeline.settings import (
 
 
 class SettingsTests(unittest.TestCase):
+    def test_remote_asr_requires_https_outside_loopback(self):
+        for endpoint in ("http://asr.example:8124", "http://192.0.2.1:8124"):
+            with (
+                self.subTest(endpoint=endpoint),
+                self.assertRaisesRegex(SettingsError, "outside loopback require HTTPS"),
+            ):
+                RemoteAsrSettings(endpoint, "a" * 40)
+        for endpoint in (
+            "https://asr.example:8124",
+            "http://127.0.0.1:8124",
+            "http://[::1]:8124",
+            "http://localhost:8124",
+        ):
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(
+                    RemoteAsrSettings(endpoint, "a" * 40).endpoint, endpoint
+                )
+
     def test_defaults_keep_the_original_linux_layout(self):
         settings = load_settings(environ={})
         self.assertEqual(settings.source_root, Path("/home/leo/nas/Other/abc"))
