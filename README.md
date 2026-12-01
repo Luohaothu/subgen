@@ -77,7 +77,7 @@ api_key_env = "OPENAI_API_KEY"
 | `SUBGEN_MODEL_ROOT` | Checkpoint directory |
 | `SUBGEN_ASR_MODEL` | ASR checkpoint directory |
 | `SUBGEN_DEVICE` | `auto`, `cpu`, `cuda`, or `mps` |
-| `SUBGEN_ASR_ENGINE` | `auto`, `vllm`, or `funasr` |
+| `SUBGEN_ASR_ENGINE` | `auto`, `vllm`, `funasr`, or `remote` |
 | `SUBGEN_TRANSLATION_ENDPOINT` | OpenAI-compatible base URL |
 | `SUBGEN_TRANSLATION_MODEL` | Primary translation model ID |
 | `SUBGEN_TRANSLATION_REVISION` | Primary model revision |
@@ -128,6 +128,10 @@ and publication. It accepts `--limit`, `--video-id`, `--skip-inventory`, and
 | --- | --- |
 | `subgen` | Run the full corpus pipeline |
 | `subgen serve` | Start the vLLM or MLX translation server, or print guidance |
+| `subgen serve-asr` | Serve FunASR and its token timestamps over HTTP |
+
+See [remote FunASR deployment](deploy/README.md#run-remote-funasr-on-a-linux-cuda-server)
+for the Linux CUDA service and the pipeline's `[asr]` settings.
 
 ## Runtime matrix
 

@@ -13,8 +13,9 @@ import soundfile as sf
 
 from .align_runner import AlignmentTask, align_with_retries, create_aligner
 from .alignment import JapaneseCue, timestamp_digest
-from .asr_runner import create_model, generate_with_retries
+from .asr_runner import asr_trace_path, create_model, generate_with_retries
 from .segments import SpeechSegment, materialize_wav_batch, normalize_vad
+from .settings import load_settings
 from .vad_runner import run_vad
 
 _REVIEWED_NONLEXICAL_ALIGNMENT_OMISSIONS = {
@@ -330,7 +331,13 @@ def run_vad_asr(
     if not segments:
         raise RuntimeError("VAD returned no speech segments")
 
-    trace_path = output_dir / "asr-trace.jsonl"
+    settings = load_settings()
+    remote_revision = (
+        settings.remote_asr.revision
+        if settings.asr_engine == "remote" and settings.remote_asr
+        else None
+    )
+    trace_path = asr_trace_path(output_dir, remote_revision)
     completed = _read_trace(trace_path)
     pending = [item for item in segments if item.segment_id not in completed]
     if pending:
@@ -349,7 +356,11 @@ def run_vad_asr(
                 f"batch_size={batch_size}",
                 flush=True,
             )
-            model = create_model(device=device)
+            model = create_model(
+                model_path=settings.asr_model_path,
+                device=device,
+                engine=settings.asr_engine,
+            )
             for offset in range(0, len(ordered), batch_size):
                 batch = ordered[offset : offset + batch_size]
                 results = generate_with_retries(

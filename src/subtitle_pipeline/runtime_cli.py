@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from hashlib import sha1
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from .media import (
     probe_media,
     probe_sha256,
 )
-from .settings import load_settings, resolve_device
+from .settings import RuntimeSettings, load_settings, resolve_device
 from .state import (
     InventorySnapshot,
     _open_source_descriptor,
@@ -78,12 +79,21 @@ def _model_revision(path: Path, label: str) -> str:
     )
 
 
-def _translation_revision(settings: object, path: Path, label: str) -> str:
+def _translation_revision(
+    settings: RuntimeSettings,
+    path: Path,
+    label: str,
+    *,
+    model: str | None = None,
+    revision: str | None = None,
+) -> str:
     if path.is_dir():
         return _model_revision(path, label)
-    provider = getattr(settings, "translation", None)
+    provider = settings.translation
     if provider is not None:
-        identity = f"{provider.endpoint}|{provider.model}|{label}"
+        identity = f"{provider.endpoint}|{model or provider.model}|{label}"
+        if revision is not None:
+            identity += f"|{revision}"
         return sha1(identity.encode("utf-8")).hexdigest()
     raise RuntimeCliError(
         f"{label} model is missing under {path}; "
@@ -91,14 +101,18 @@ def _translation_revision(settings: object, path: Path, label: str) -> str:
     )
 
 
-def _resolve_revisions(settings: object, work_root: Path) -> ModelRevisions:
+def _resolve_revisions(settings: RuntimeSettings, work_root: Path) -> ModelRevisions:
+    remote = settings.remote_asr if settings.asr_engine == "remote" else None
     revisions_path = work_root / MODEL_REVISIONS_RELATIVE_PATH
     if revisions_path.is_file():
-        return _read_revisions(revisions_path)
+        revisions = _read_revisions(revisions_path)
+        return replace(revisions, asr=remote.revision) if remote else revisions
     model_root = settings.model_root
     return ModelRevisions(
         vad=_model_revision(model_root / _MODEL_DIRECTORIES["vad"], "VAD"),
-        asr=_model_revision(settings.asr_model_path, "ASR"),
+        asr=remote.revision
+        if remote
+        else _model_revision(settings.asr_model_path, "ASR"),
         aligner=_model_revision(model_root / _MODEL_DIRECTORIES["aligner"], "aligner"),
         primary_translation=_translation_revision(
             settings,

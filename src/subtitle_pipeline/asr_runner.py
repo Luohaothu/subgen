@@ -24,6 +24,13 @@ def create_model(
     device: str = "auto",
     engine: str = "auto",
 ) -> Any:
+    if engine == "remote":
+        from .asr_http import RemoteAsrModel
+
+        provider = load_settings().remote_asr
+        if provider is None:
+            raise ValueError("remote ASR requires an endpoint and checkpoint revision")
+        return RemoteAsrModel(provider)
     resolved = resolve_device(device)
     if engine == "auto":
         engine = "vllm" if resolved == "cuda" else "funasr"
@@ -44,6 +51,15 @@ def create_model(
 
     funasr_device = "cpu" if resolved == "mps" else resolved
     return AutoModel(model=str(model_path), device=funasr_device)
+
+
+def asr_trace_path(output_dir: Path, remote_revision: str | None = None) -> Path:
+    name = (
+        f"asr-trace-remote-{remote_revision}.jsonl"
+        if remote_revision
+        else "asr-trace.jsonl"
+    )
+    return output_dir / name
 
 
 def _generate(model: Any, tasks: list[AsrTask]) -> list[AsrResult]:

@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .settings import (
+    ASR_ENGINES,
     RuntimeSettings,
     SettingsError,
     TranslationProvider,
@@ -141,6 +142,16 @@ def settings_environment(settings: RuntimeSettings) -> dict[str, str]:
             "SUBGEN_ASR_ENGINE": settings.asr_engine,
         }
     )
+    remote = settings.remote_asr
+    if remote is not None:
+        environment.update(
+            {
+                "SUBGEN_ASR_ENDPOINT": remote.endpoint,
+                "SUBGEN_ASR_REVISION": remote.revision,
+                "SUBGEN_ASR_API_KEY_ENV": remote.api_key_env,
+                "SUBGEN_ASR_TIMEOUT_SECONDS": str(remote.timeout_seconds),
+            }
+        )
     provider = settings.translation
     if provider is not None:
         environment.update(
@@ -166,7 +177,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--work-root", type=Path)
     parser.add_argument("--model-root", type=Path)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"))
-    parser.add_argument("--asr-engine", choices=("auto", "vllm", "funasr"))
+    parser.add_argument("--asr-engine", choices=sorted(ASR_ENGINES))
     parser.add_argument("--endpoint")
     parser.add_argument("--translation-model")
     parser.add_argument("--translation-revision")

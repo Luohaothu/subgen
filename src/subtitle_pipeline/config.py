@@ -8,6 +8,8 @@ from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .settings import ASR_ENGINES
+
 KNOWN_NO_AUDIO_PATH = (
     "Mgstage-2412-collection (Bonus-work005-007)/T66Y.COM@SIRO-5357.mp4"
 )
@@ -201,8 +203,10 @@ class AsrSettings:
         _positive_int_tuple(self.batch_candidates, "ASR batch candidates")
         for field in ("language", "dtype", "device", "engine"):
             _nonblank_string(getattr(self, field), f"ASR {field}")
-        if self.engine not in {"auto", "vllm", "funasr"}:
-            raise ValueError("ASR engine must be auto, vllm, or funasr")
+        if self.engine not in ASR_ENGINES:
+            raise ValueError(
+                f"ASR engine must be one of {', '.join(sorted(ASR_ENGINES))}"
+            )
         if self.dtype != "bf16":
             raise ValueError("FunASR dtype must be bf16")
         if (
