@@ -420,23 +420,30 @@ def _replacement_timestamp_rows(
     )
 
 
-def _repair_native_tokens(
+def _repair_quantized_tokens(
     tokens: tuple[AlignedToken, ...],
     duration_ms: int,
+    *,
+    punctuation_only: bool = False,
 ) -> tuple[AlignedToken, ...]:
-    """Repair only bounded Qwen timestamp-grid artifacts before strict validation."""
+    """Repair bounded Qwen grid artifacts or FunASR's point-valued punctuation."""
 
     rows = [[token.text, token.start_ms, token.end_ms] for token in tokens]
-    for row in rows:
-        start_ms = row[1]
-        end_ms = row[2]
-        if duration_ms < start_ms <= duration_ms + _NATIVE_QUANTIZATION_TOLERANCE_MS:
-            row[1] = duration_ms
-        if duration_ms < end_ms <= duration_ms + _NATIVE_QUANTIZATION_TOLERANCE_MS:
-            row[2] = duration_ms
-        span_ms = row[2] - row[1]
-        if MAX_CUE_MS < span_ms <= MAX_CUE_MS + _NATIVE_QUANTIZATION_TOLERANCE_MS:
-            row[2] = row[1] + MAX_CUE_MS
+    if not punctuation_only:
+        for row in rows:
+            start_ms = row[1]
+            end_ms = row[2]
+            if (
+                duration_ms
+                < start_ms
+                <= duration_ms + _NATIVE_QUANTIZATION_TOLERANCE_MS
+            ):
+                row[1] = duration_ms
+            if duration_ms < end_ms <= duration_ms + _NATIVE_QUANTIZATION_TOLERANCE_MS:
+                row[2] = duration_ms
+            span_ms = row[2] - row[1]
+            if MAX_CUE_MS < span_ms <= MAX_CUE_MS + _NATIVE_QUANTIZATION_TOLERANCE_MS:
+                row[2] = row[1] + MAX_CUE_MS
 
     index = 0
     while index < len(rows):
@@ -453,7 +460,14 @@ def _repair_native_tokens(
         ):
             run_end += 1
         width_ms = run_end - index
-        if width_ms > _NATIVE_QUANTIZATION_TOLERANCE_MS:
+        if width_ms > _NATIVE_QUANTIZATION_TOLERANCE_MS or (
+            punctuation_only
+            and any(
+                not unicodedata.category(char).startswith("P")
+                for text, _, _ in rows[index:run_end]
+                for char in text
+            )
+        ):
             index = run_end
             continue
 
@@ -594,7 +608,11 @@ def alignment_from_funasr_timestamps(
             text, start_ms, _ = rows[-1]
             rows[-1] = (text, start_ms, duration_ms)
 
-        tokens = tuple(AlignedToken(*row) for row in rows)
+        tokens = _repair_quantized_tokens(
+            tuple(AlignedToken(*row) for row in rows),
+            duration_ms,
+            punctuation_only=True,
+        )
         if "".join(token.text for token in tokens) != task.transcript:
             raise _funasr_fallback_error(
                 "selected timestamp tokens do not preserve the transcript", evidence
@@ -666,7 +684,7 @@ def _normalize_member(
             for text, item in zip(restored, decoded)
         )
         duration_ms = task.segment.decode_end_ms - task.segment.decode_start_ms
-        tokens = _repair_native_tokens(tokens, duration_ms)
+        tokens = _repair_quantized_tokens(tokens, duration_ms)
         validate_tokens(tokens, duration_ms, transcript=task.transcript)
         cues = tuple(
             build_cues(
