@@ -13,6 +13,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -106,6 +107,13 @@ class RemoteAsrSettings:
             raise SettingsError(
                 "ASR endpoint must be an HTTP(S) URL without credentials, query, or fragment"
             )
+        if url.scheme == "http" and url.hostname != "localhost":
+            try:
+                loopback = ip_address(url.hostname).is_loopback
+            except ValueError:
+                loopback = False
+            if not loopback:
+                raise SettingsError("ASR endpoints outside loopback require HTTPS")
         if not re.fullmatch(r"[0-9a-f]{40}", self.revision):
             raise SettingsError(
                 "ASR revision must be a 40-character lowercase hex string"

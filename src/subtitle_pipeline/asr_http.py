@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .asr import GENERATE_KWARGS
 from .settings import RemoteAsrSettings
 
 ASR_TRANSCRIBE_PATH = "/v1/asr/transcribe"
@@ -19,6 +21,10 @@ MAX_SEGMENTS = 32
 
 class RemoteAsrError(RuntimeError):
     pass
+
+
+class RemoteAsrRequestError(RemoteAsrError):
+    """A service failure that retrying each audio segment cannot repair."""
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -39,11 +45,12 @@ class RemoteAsrModel:
             )
         self._settings = settings
         self._authorization = f"Bearer {api_key}"
-        self._opener = build_opener(_NoRedirect())
+        handlers = [_NoRedirect()]
+        if settings.endpoint.lower().startswith("http://"):
+            handlers.append(ProxyHandler({}))
+        self._opener = build_opener(*handlers)
 
     def generate(self, paths: list[str], **kwargs: object) -> list[dict[str, object]]:
-        from .asr_runner import GENERATE_KWARGS
-
         if kwargs != GENERATE_KWARGS:
             raise RemoteAsrError("remote ASR requires the corpus decoding settings")
         rows: list[dict[str, object]] = []
@@ -87,20 +94,24 @@ class RemoteAsrModel:
                 body = response.read(MAX_REQUEST_BYTES + 1)
         except HTTPError as exc:
             exc.close()
-            raise RemoteAsrError(f"ASR service returned HTTP {exc.code}") from exc
-        except (URLError, OSError) as exc:
-            raise RemoteAsrError(f"ASR request failed: {exc}") from exc
+            if exc.code in {400, 413, 500}:
+                raise RemoteAsrError(f"ASR service returned HTTP {exc.code}") from exc
+            raise RemoteAsrRequestError(
+                f"ASR service returned HTTP {exc.code}"
+            ) from exc
+        except (URLError, OSError, HTTPException) as exc:
+            raise RemoteAsrRequestError(f"ASR request failed: {exc}") from exc
         if len(body) > MAX_REQUEST_BYTES:
-            raise RemoteAsrError("ASR service response exceeds the size limit")
+            raise RemoteAsrRequestError("ASR service response exceeds the size limit")
         try:
             result = json.loads(body)
         except (UnicodeDecodeError, ValueError) as exc:
-            raise RemoteAsrError("ASR service returned invalid JSON") from exc
+            raise RemoteAsrRequestError("ASR service returned invalid JSON") from exc
         if (
             not isinstance(result, dict)
             or result.get("revision") != self._settings.revision
         ):
-            raise RemoteAsrError(
+            raise RemoteAsrRequestError(
                 "ASR service checkpoint revision does not match configuration"
             )
         rows = result.get("results")
@@ -114,5 +125,7 @@ class RemoteAsrModel:
                 for row in rows
             )
         ):
-            raise RemoteAsrError("ASR service returned invalid or incomplete results")
+            raise RemoteAsrRequestError(
+                "ASR service returned invalid or incomplete results"
+            )
         return rows

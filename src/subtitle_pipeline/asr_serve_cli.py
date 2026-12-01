@@ -35,6 +35,8 @@ LOGGER = logging.getLogger(__name__)
 _REVISION = re.compile(r"[0-9a-f]{40}")
 _MAX_ENCODED_WAV_BYTES = 4 * ((MAX_WAV_BYTES + 2) // 3)
 _MAX_IN_FLIGHT = 4
+_VLLM_EXPORT_DIR = "Qwen3-0.6B-vllm"
+_VLLM_REVISION_MARKER = ".subgen-asr-revision"
 
 
 class _InvalidRequest(ValueError):
@@ -181,6 +183,38 @@ def create_app(model: Any, *, revision: str, api_key: str, engine: str) -> "Fast
     return app
 
 
+def _has_vllm_export_weights(directory: Path) -> bool:
+    return any(
+        path.is_file()
+        for pattern in ("*.safetensors", "model*.bin")
+        for path in directory.glob(pattern)
+    )
+
+
+def _reserve_vllm_export(model_path: Path, revision: str) -> Path | None:
+    directory = model_path / _VLLM_EXPORT_DIR
+    marker = directory / _VLLM_REVISION_MARKER
+    try:
+        directory.mkdir()
+    except FileExistsError:
+        try:
+            if (
+                not directory.is_symlink()
+                and not marker.is_symlink()
+                and marker.is_file()
+                and marker.read_text(encoding="ascii") == f"{revision}\n"
+                and _has_vllm_export_weights(directory)
+            ):
+                return None
+        except (OSError, UnicodeError):
+            pass
+        raise ValueError(
+            f"cannot verify the vLLM export at {directory} for revision {revision}; "
+            "use a fresh revision-specific checkpoint directory"
+        ) from None
+    return marker
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="subgen serve-asr")
     parser.add_argument("--model-path", required=True, type=Path)
@@ -206,10 +240,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("serve-asr requires the subgen[asr-server] extra")
 
     device = args.device
+    marker = None
     if args.engine == "vllm":
         if device not in ("auto", "cuda") or resolve_device("auto") != "cuda":
             parser.error("the vllm engine requires an available CUDA device")
+        if find_spec("vllm") is None or find_spec("funasr") is None:
+            parser.error("the vllm engine requires vllm and funasr to be installed")
         device = "cuda"
+        try:
+            marker = _reserve_vllm_export(model_path, args.revision)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     model = create_model(model_path=model_path, device=device, engine=args.engine)
     if args.engine == "vllm":
         backend = getattr(model, "_engine", None)
@@ -218,6 +259,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             for attribute in ("ctc_decoder", "ctc", "ctc_tokenizer")
         ):
             parser.error("the vllm model is missing CTC components for timestamps")
+    if marker is not None:
+        if not _has_vllm_export_weights(marker.parent):
+            parser.error(
+                f"the vllm model did not export decoder weights to {marker.parent}"
+            )
+        try:
+            with marker.open("x", encoding="ascii") as handle:
+                handle.write(f"{args.revision}\n")
+        except OSError as exc:
+            parser.error(f"could not record the vllm export revision: {exc}")
 
     import uvicorn
 

@@ -475,6 +475,9 @@ def _repair_quantized_tokens(
         next_start = (
             min(rows[run_end][1], duration_ms) if run_end < len(rows) else duration_ms
         )
+        if punctuation_only and not previous_end <= anchor_ms <= next_start:
+            index = run_end
+            continue
         repaired_start: int | None = None
 
         # Preserve neighbouring positive spans whenever the timestamp grid left
@@ -608,11 +611,12 @@ def alignment_from_funasr_timestamps(
             text, start_ms, _ = rows[-1]
             rows[-1] = (text, start_ms, duration_ms)
 
-        tokens = _repair_quantized_tokens(
-            tuple(AlignedToken(*row) for row in rows),
+        tokens = tuple(AlignedToken(*row) for row in rows)
+        validate_tokens(
+            tuple(token for token in tokens if token.start_ms != token.end_ms),
             duration_ms,
-            punctuation_only=True,
         )
+        tokens = _repair_quantized_tokens(tokens, duration_ms, punctuation_only=True)
         if "".join(token.text for token in tokens) != task.transcript:
             raise _funasr_fallback_error(
                 "selected timestamp tokens do not preserve the transcript", evidence

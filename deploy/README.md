@@ -46,19 +46,22 @@ weights.
 
 Set `SUBGEN_ASR_API_KEY` to the same bearer token in both the Linux service
 and the pipeline environment. Set `ASR_REVISION` to the 40-character hex commit
-of the deployed checkpoint. The model directory must be writable on the first
-startup so FunASR can export its Qwen decoder weights for vLLM.
+of the deployed checkpoint. Use a separate directory for each revision. The
+model directory must be writable on the first startup so FunASR can export its
+Qwen decoder weights for vLLM. If the service rejects an existing export, start
+it from a fresh checkpoint directory for that revision.
 
 ```bash
 subgen serve-asr \
-  --model-path /srv/models/Fun-ASR-Nano-2512 \
+  --model-path "/srv/models/Fun-ASR-Nano-2512-$ASR_REVISION" \
   --revision "$ASR_REVISION" \
   --host 127.0.0.1 --port 8124
 curl --fail http://127.0.0.1:8124/healthz
 ```
 
 For use from another machine, forward the port over SSH or expose the service
-behind an HTTPS proxy. With SSH, the pipeline can use the same loopback URL.
+behind an HTTPS proxy. The client accepts plain HTTP on loopback only. With SSH,
+the pipeline can use the same loopback URL.
 
 ```bash
 ssh -N -L 8124:127.0.0.1:8124 user@linux-server

@@ -132,15 +132,24 @@ wait_for_models() {
 
 sha1_file() {
   local digest remainder
-  read -r digest remainder < <(sha1sum "$1")
-  [[ "${digest}" =~ ^[0-9a-f]{40}$ ]]
+  read -r digest remainder < <(sha1sum "$1") || return
+  [[ "${digest}" =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s' "${digest}"
 }
 
 write_model_revisions() {
   local vad asr aligner primary fallback reviewer temporary
   vad=$(sha1_file "${model_root}/fsmn-vad/configuration.json")
-  asr=$(sha1_file /home/leo/.cache/modelscope/FunAudioLLM/Fun-ASR-Nano-2512/configuration.json)
+  asr=$(env PYTHONPATH="${pipeline_root}/src" "${python}" -c '
+from subtitle_pipeline.settings import load_settings
+
+settings = load_settings()
+if settings.asr_engine == "remote":
+    print(settings.remote_asr.revision)
+')
+  if [[ -z "${asr}" ]]; then
+    asr=$(sha1_file /home/leo/.cache/modelscope/FunAudioLLM/Fun-ASR-Nano-2512/configuration.json)
+  fi
   aligner=$(sha1_file "${model_root}/Qwen3-ForcedAligner-0.6B-hf/config.json")
   primary=$(sha1_file "${model_root}/Qwen3.5-35B-A3B-FP8/config.json")
   fallback=$(sha1_file "${model_root}/Qwen3-30B-A3B-Instruct-2507-FP8/config.json")

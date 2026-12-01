@@ -10,6 +10,13 @@ MIN_REPETITION_COUNT = 12
 MAX_REPETITION_UNIT = 16
 _NONLEXICAL_REPETITION_CHARS = frozenset("あいうえおんっぁぃぅぇぉー")
 
+GENERATE_KWARGS = {
+    "language": "日文",
+    "temperature": 0.0,
+    "repetition_penalty": 1.0,
+    "max_new_tokens": 256,
+}
+
 
 @dataclass(frozen=True)
 class AsrResult:

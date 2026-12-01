@@ -1,8 +1,11 @@
 import sys
 import types
 import unittest
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from subtitle_pipeline.asr import (
     normalize_asr_batch,
@@ -10,7 +13,9 @@ from subtitle_pipeline.asr import (
     trim_abnormal_repetition_edges,
     trim_abnormal_repetition_tail,
 )
+from subtitle_pipeline.asr_http import RemoteAsrModel, RemoteAsrRequestError
 from subtitle_pipeline.asr_runner import create_model, generate_with_retries
+from subtitle_pipeline.settings import RemoteAsrSettings
 
 EXPECTED_GENERATE_KWARGS = {
     "language": "日文",
@@ -21,6 +26,21 @@ EXPECTED_GENERATE_KWARGS = {
 
 
 class AsrTests(unittest.TestCase):
+    def test_remote_authentication_failure_is_not_multiplied_by_batch_size(self):
+        endpoint = "https://asr.example"
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict("os.environ", {"SUBGEN_ASR_API_KEY": "test-token"}),
+        ):
+            wav = Path(directory) / "audio.wav"
+            wav.write_bytes(b"audio input")
+            model = RemoteAsrModel(RemoteAsrSettings(endpoint, "a" * 40))
+            unauthorized = HTTPError(endpoint, 401, "Unauthorized", {}, BytesIO())
+            with patch.object(model._opener, "open", side_effect=unauthorized) as send:
+                with self.assertRaisesRegex(RemoteAsrRequestError, "HTTP 401"):
+                    generate_with_retries(model, [(str(i), wav) for i in range(32)])
+                self.assertEqual(send.call_count, 1)
+
     def test_batch_cardinality_is_exact(self):
         rows = normalize_asr_batch(
             ["a", "b"], [{"text": "こんにちは"}, {"text": "はい"}]

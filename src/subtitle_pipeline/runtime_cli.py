@@ -136,8 +136,9 @@ def _resolve_revisions(settings: RuntimeSettings, work_root: Path) -> ModelRevis
     )
 
 
-def _runtime_config() -> PipelineConfig:
-    settings = load_settings()
+def _runtime_config(settings: RuntimeSettings | None = None) -> PipelineConfig:
+    if settings is None:
+        settings = load_settings()
     try:
         source_root = settings.source_root.resolve(strict=True)
         work_root = settings.work_root.resolve(strict=True)

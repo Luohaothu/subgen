@@ -995,6 +995,31 @@ class AlignmentRunnerTests(unittest.TestCase):
         )
         self.assertTrue(row.cues)
 
+    def test_funasr_point_punctuation_does_not_repair_overlapping_words(self):
+        task = AlignmentTask(segment(), "fallback.wav", "今日、会話", 0)
+        with self.assertRaisesRegex(ValueError, "FunASR timestamp fallback"):
+            alignment_from_funasr_timestamps(
+                task,
+                [
+                    {"token": "今日", "start_time": 0.1, "end_time": 0.3},
+                    {"token": "、", "start_time": 0.3, "end_time": 0.3},
+                    {"token": "会話", "start_time": 0.2, "end_time": 0.5},
+                ],
+            )
+
+    def test_funasr_point_punctuation_does_not_repair_out_of_bounds_words(self):
+        task = AlignmentTask(
+            segment(owner_end_ms=1000, decode_end_ms=1000), "fallback.wav", "会話。", 0
+        )
+        with self.assertRaisesRegex(ValueError, "FunASR timestamp fallback"):
+            alignment_from_funasr_timestamps(
+                task,
+                [
+                    {"token": "会話", "start_time": 0.1, "end_time": 1.2},
+                    {"token": "。", "start_time": 1.0, "end_time": 1.0},
+                ],
+            )
+
     def test_funasr_timestamp_fallback_clamps_small_quantized_tail(self):
         task = AlignmentTask(
             segment(owner_end_ms=1190, decode_end_ms=1190),

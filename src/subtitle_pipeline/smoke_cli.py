@@ -211,7 +211,13 @@ def _run_alignment(
     }
     selected = [item for item in segments if item.segment_id in transcripts]
     trace_path = output_dir / "alignment-trace.jsonl"
-    completed = _read_trace(trace_path)
+    completed = {
+        segment_id: row
+        for segment_id, row in _read_trace(trace_path).items()
+        if segment_id in transcripts
+        and row.get("transcript") == transcripts[segment_id]
+        and (row.get("error") is None or _nonlexical_alignment_omission(row))
+    }
     pending = [item for item in selected if item.segment_id not in completed]
     if pending:
         scratch = output_dir / "scratch-align-wav"
@@ -306,6 +312,7 @@ def run_vad_asr(
     vad_model = vad_model.resolve(strict=True)
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch size must be positive")
+    settings = load_settings()
     with sf.SoundFile(flac) as audio:
         if audio.samplerate != 16_000 or audio.channels != 1:
             raise ValueError("smoke input must be 16 kHz mono audio")
@@ -331,15 +338,17 @@ def run_vad_asr(
     if not segments:
         raise RuntimeError("VAD returned no speech segments")
 
-    settings = load_settings()
-    remote_revision = (
-        settings.remote_asr.revision
-        if settings.asr_engine == "remote" and settings.remote_asr
-        else None
-    )
-    trace_path = asr_trace_path(output_dir, remote_revision)
+    remote = settings.remote_asr if settings.asr_engine == "remote" else None
+    trace_path = asr_trace_path(output_dir, remote.revision if remote else None)
     completed = _read_trace(trace_path)
-    pending = [item for item in segments if item.segment_id not in completed]
+    pending = []
+    for segment in segments:
+        cached = completed.get(segment.segment_id)
+        error = cached.get("error") if cached is not None else None
+        if cached is None or (
+            isinstance(error, dict) and error.get("type") == "generation_exception"
+        ):
+            pending.append(segment)
     if pending:
         scratch = output_dir / "scratch-wav"
         try:
@@ -360,6 +369,7 @@ def run_vad_asr(
                 model_path=settings.asr_model_path,
                 device=device,
                 engine=settings.asr_engine,
+                remote_asr=remote,
             )
             for offset in range(0, len(ordered), batch_size):
                 batch = ordered[offset : offset + batch_size]

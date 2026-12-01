@@ -4,15 +4,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from subtitle_pipeline.asr import AsrResult, normalize_asr_batch, quality_flags
-from subtitle_pipeline.settings import load_settings, resolve_device
-
-GENERATE_KWARGS = {
-    "language": "日文",
-    "temperature": 0.0,
-    "repetition_penalty": 1.0,
-    "max_new_tokens": 256,
-}
+from subtitle_pipeline.asr import (
+    GENERATE_KWARGS,
+    AsrResult,
+    normalize_asr_batch,
+    quality_flags,
+)
+from subtitle_pipeline.asr_http import RemoteAsrModel, RemoteAsrRequestError
+from subtitle_pipeline.settings import RemoteAsrSettings, load_settings, resolve_device
 
 WavPath = str | os.PathLike[str]
 AsrTask = tuple[str, WavPath]
@@ -23,14 +22,12 @@ def create_model(
     model_path: Path | None = None,
     device: str = "auto",
     engine: str = "auto",
+    remote_asr: RemoteAsrSettings | None = None,
 ) -> Any:
     if engine == "remote":
-        from .asr_http import RemoteAsrModel
-
-        provider = load_settings().remote_asr
-        if provider is None:
+        if remote_asr is None:
             raise ValueError("remote ASR requires an endpoint and checkpoint revision")
-        return RemoteAsrModel(provider)
+        return RemoteAsrModel(remote_asr)
     resolved = resolve_device(device)
     if engine == "auto":
         engine = "vllm" if resolved == "cuda" else "funasr"
@@ -72,6 +69,8 @@ def _generate(model: Any, tasks: list[AsrTask]) -> list[AsrResult]:
 def _retry_one(model: Any, segment_id: str, wav_path: WavPath) -> AsrResult:
     try:
         row = _generate(model, [(segment_id, wav_path)])[0]
+    except RemoteAsrRequestError:
+        raise
     except Exception as exc:
         return AsrResult(
             segment_id,
@@ -97,6 +96,8 @@ def generate_with_retries(
 ) -> list[AsrResult]:
     try:
         rows = _generate(model, tasks)
+    except RemoteAsrRequestError:
+        raise
     except Exception:
         rows = []
     else:
